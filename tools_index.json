@@ -1,0 +1,49 @@
+{
+  "version": "1.1",
+  "categories": [
+    {
+      "name": "matematica",
+      "tools": [
+        {
+          "name": "Calculator",
+          "file": "calculator.rb",
+          "description": "Evalúa expresiones matemáticas",
+          "keywords": ["calcula", "cuanto es", "cuánto es", "suma", "resta", "multiplica", "divide", "raiz", "raíz", "potencia", "porcentaje", "resultado de", "cuanto da", "cuánto da"]
+        }
+      ]
+    },
+    {
+      "name": "fecha_hora",
+      "tools": [
+        {
+          "name": "Datetime",
+          "file": "datetime.rb",
+          "description": "Fecha y hora actual, día de la semana",
+          "keywords": ["que dia es", "qué día es", "que hora es", "qué hora es", "fecha de hoy", "dia de hoy", "día de hoy", "dia de la semana", "día de la semana", "que dia es hoy", "qué día es hoy"]
+        }
+      ]
+    },
+    {
+      "name": "clima",
+      "tools": [
+        {
+          "name": "Weather",
+          "file": "weather.rb",
+          "description": "Clima y temperatura actual de una ciudad",
+          "keywords": ["clima", "temperatura", "lluvia", "llueve", "hace frio", "hace calor", "hace frío", "pronostico", "pronóstico", "tiempo en", "tiempo de", "como esta el tiempo", "cómo está el tiempo", "va a llover", "nublado"]
+        }
+      ]
+    },
+    {
+      "name": "busqueda",
+      "tools": [
+        {
+          "name": "WebSearch",
+          "file": "web_search.rb",
+          "description": "Busca información en la web",
+          "keywords": ["busca", "buscar", "busqueda", "búsqueda", "encuentra", "quien es", "quién es", "que es", "qué es", "noticia", "noticias", "ultimo", "último", "reciente", "wikipedia", "informacion de", "información de", "dime sobre", "sabes algo de"]
+        }
+      ]
+    }
+  ]
+}
