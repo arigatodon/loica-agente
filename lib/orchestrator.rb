@@ -11,6 +11,16 @@ require_relative "terminal_ui"
 
 class Orchestrator
   OLLAMA_URL  = "http://localhost:11434/api/chat"
+
+  # Estrategia de modelos por propósito
+  MODELS = {
+    orchestrator: "gemma4:latest",      # Planificación, razonamiento complejo
+    tool_execution: "gemma3:4b",       # Ejecutar tools, extraer argumentos
+    final_response: "gemma3:4b", #"minimax-m2.7:cloud", # Respuesta final al usuario (mejor redacción)
+    fast_response: "gemma3:1b",         # Respuestas rápidas y simples
+    vision: "glm-ocr:latest"            # Análisis de imágenes
+  }
+
   MAIN_MODEL  = "gemma3:4b"
   SMALL_MODEL = "gemma3:4b"
 
@@ -80,11 +90,11 @@ class Orchestrator
 
     tool_info = classify_input(user_input)
 
-    # Sin tool → respuesta directa del modelo
+    # Sin tool → respuesta directa del modelo (usa mejor modelo para redacción)
     unless tool_info
       TerminalUI.step_work("sin herramienta, respondiendo directo")
       response = ask_with_spinner("generando respuesta",
-        MAIN_MODEL, build_messages(history, full_system_prompt))
+        MODELS[:final_response], build_messages(history, full_system_prompt))
       TerminalUI.end_processing
       TerminalUI.response_start
       TerminalUI.response_token(response)
@@ -239,7 +249,7 @@ class Orchestrator
       ¿El resultado es suficiente o necesitas otra herramienta?
     MSG
 
-    raw = ask_model(SMALL_MODEL, [
+    raw = ask_model(MODELS[:orchestrator], [
       { role: "system", content: PLAN_PROMPT },
       { role: "user",   content: prompt }
     ])
@@ -252,7 +262,7 @@ class Orchestrator
   # ── Extrae argumento (sin contexto previo) ──────────────────────────────────
   def extract_argument(user_input, tool_name)
     system_msg = format(SUB_PROMPT, tool_name)
-    raw = ask_model(SMALL_MODEL, [
+    raw = ask_model(MODELS[:tool_execution], [
       { role: "system", content: system_msg },
       { role: "user",   content: user_input }
     ])
@@ -268,7 +278,7 @@ class Orchestrator
     }.join("\n")
 
     system_msg = format(SUB_PROMPT_WITH_CONTEXT, tool_name, context)
-    raw = ask_model(SMALL_MODEL, [
+    raw = ask_model(MODELS[:tool_execution], [
       { role: "system", content: system_msg },
       { role: "user",   content: user_input }
     ])
@@ -300,7 +310,7 @@ class Orchestrator
     end
 
     TerminalUI.response_start
-    response = stream_response(MAIN_MODEL, [
+    response = stream_response(MODELS[:final_response], [
       { role: "system", content: LEAN_PROMPT },
       { role: "user",   content: prompt }
     ])

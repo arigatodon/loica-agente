@@ -17,13 +17,13 @@ class WebScraper
     return "Error: no pude extraer una URL válida de '#{query}'" unless valid_url?(url)
 
     html = fetch_html(url)
-    return html unless html
+    return html unless html && html.size > 100
 
     content = parse_content(html, query)
     return "Error: no pude extraer contenido de #{url}" unless content
 
-    # Si hay más de 500 caracteres, resumir con Ollama
-    if content.length > 500 && !query.to_s.include?("scraping") && !query.to_s.include?("extraer")
+    # Siempre resumir con Ollama si el contenido es largo
+    if content.length > 300
       content = summarize_content(content, query)
     end
 
@@ -34,26 +34,43 @@ class WebScraper
 
   private
 
-  def self.extract_url(query)
-    url = query.to_s.strip
-    url = "https://#{url}" unless url =~ /\Ahttps?:\/\//
-    url
+  # ── Extraer URL de texto libre ──────────────────────────────────────────────
+  def self.extract_url(text)
+    text = text.to_s.strip
+
+    # 1. Buscar URL completa con esquema
+    m = text.match(%r{https?://[\w\-\.]+(?::\d+)?(/[\w\-\./\?\=\&\%\$#~]*)?})
+    return m[0] if m
+
+    # 2. Buscar dominio tipo "www.cartagenarural.cl"
+    m = text.match(%r{(?:www\.)?([\w\-]+(?:\.[\w\-]+)+)(?:/\S*)?}i)
+    return "https://#{$1}" if $1
+
+    nil
   end
 
   def self.valid_url?(url)
+    return false if url.nil? || url.empty?
     uri = URI.parse(url)
-    uri.is_a?(URI::HTTP) && !uri.host.nil?
+    uri.is_a?(URI::HTTP) && !uri.host.nil? && uri.host.include?(".")
   rescue URI::InvalidURIError
     false
   end
 
   def self.fetch_html(url)
     uri = URI.parse(url)
-    Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https", read_timeout: 30) do |http|
-      req = Net::HTTP::Get.new(uri.request_uri, "User-Agent" => "Mozilla/5.0")
-      res = http.request(req)
-      res.body
-    end
+    http = Net::HTTP.new(uri.host, uri.port)
+    http.use_ssl = uri.scheme == "https"
+    http.read_timeout = 30
+    req = Net::HTTP::Get.new(uri.request_uri, "User-Agent" => "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36")
+    res = http.request(req)
+    res.body
+  rescue OpenSSL::SSL::SSLError
+    http = Net::HTTP.new(uri.host, uri.port)
+    http.read_timeout = 30
+    req = Net::HTTP::Get.new(uri.request_uri, "User-Agent" => "Mozilla/5.0")
+    res = http.request(req)
+    res.body
   rescue => e
     "Error fetching #{url}: #{e.message}"
   end
@@ -61,40 +78,38 @@ class WebScraper
   def self.parse_content(html, query)
     doc = Nokogiri::HTML(html)
 
-    title = doc.css("title").text.strip
-
-    main_content = doc.css("article, main, [role='main'], .content, #content").text.strip
+    title = doc.css("title").text.strip.gsub(/\s+/, " ").strip
+    description = doc.at_css("meta[name='description']")&.[]("content").to_s.strip
+    headers = doc.css("h1, h2, h3").map { |h| h.text.strip.gsub(/\s+/, " ") }.reject(&:empty?).first(10)
+    main_content = doc.css("article, main, [role='main'], .content, #content, .main").text.strip
     main_content = doc.css("body").text.strip if main_content.empty?
 
     content = main_content.gsub(/\s+/, " ").strip
 
-    if query.to_s.length > 10
-      query_words = query.to_s.downcase.split.grep(&:itself).first(3)
-      query_words.each do |word|
-        nodes = doc.css("*").select { |n| n.text.to_s.downcase.include?(word) }
-        if nodes.any?
-          content = nodes.map { |n| n.text.strip }.reject(&:empty?).join(" | ")
-          break
-        end
-      end
-    end
+    parts = []
+    parts << "Título: #{title}" unless title.empty?
+    parts << "Descripción: #{description}" unless description.empty?
+    parts << "Headers: #{headers.join(' | ')}" unless headers.empty?
+    parts << "Contenido: #{content[0..4000]}"
 
-    "#{title}\n\n#{content[0..3000]}"
+    parts.join("\n\n")
   rescue => e
     "Error parsing content: #{e.message}"
   end
 
   def self.summarize_content(content, query)
     system_prompt = <<~PROMPT
-      Eres un asistente que resume contenido web de forma concisa.
-      Del contenido dado, extrae la información más relevante relacionada con: #{query}
-      Responde en español, máximo 500 caracteres.
+      Eres un asistente que extrae información específica de páginas web.
+      Pregunta del usuario: "#{query}"
+      Del contenido web dado, extrae SOLO la información relevante a la pregunta.
+      Responde en español, de forma concisa y directa. Máximo 600 caracteres.
+      Si no encuentras info relevante, indica qué temas sí están disponibles.
     PROMPT
 
     raw = ask_llm(content, system_prompt)
-    raw.dig("message", "content") || content[0..500]
+    raw.dig("message", "content") || content[0..600]
   rescue => e
-    content[0..500]
+    content[0..600]
   end
 
   def self.ask_llm(content, system_prompt)

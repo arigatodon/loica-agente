@@ -52,7 +52,7 @@
           "name": "WebScraper",
           "file": "web_scraper.rb",
           "description": "Obtiene contenido de páginas web usando Nokogiri y Open-URI",
-          "keywords": ["scraping", "extraer contenido", "obtener página", "scrap", "scrape", "nokogiri", "open-uri"]
+          "keywords": ["scraping", "extraer contenido", "obtener página", "scrap", "scrape", "nokogiri", "open-uri", "cartagenarural", "www.", ".cl", ".com", ".org", "seguridad", "navegador"]
         }
       ]
     },
@@ -75,6 +75,28 @@
           "file": "coder.rb",
           "description": "Genera código y crea archivos de programación en el workspace",
           "keywords": ["programa", "programar", "código", "codigo", "genera código", "genera codigo", "pagina web", "página web", "sitio web", "crea una web", "hacer una web", "html", "javascript", "python", "css", "ruby", "aplicación", "aplicacion", "script", "programacion", "programación", "index.html", "crear archivo", "crea archivo", "crear web"]
+        }
+      ]
+    },
+    {
+      "name": "vision",
+      "tools": [
+        {
+          "name": "ImageAnalyzer",
+          "file": "image_analyzer.rb",
+          "description": "Analiza imágenes usando GLM-OCR de Ollama",
+          "keywords": ["imagen", "foto", "screenshot", "captura", "analizar imagen", "describe", "qué ves"]
+        }
+      ]
+    },
+    {
+      "name": "ollama",
+      "tools": [
+        {
+          "name": "OllamaModels",
+          "file": "ollama_models.rb",
+          "description": "Lista y selecciona modelos de Ollama según el propósito",
+          "keywords": ["modelos ollama", "ollama list", "qué modelo usar", "seleccionar modelo", "gemma", "glm"]
         }
       ]
     }
