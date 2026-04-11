@@ -5,16 +5,47 @@ require "json"
 require "net/http"
 require "uri"
 require_relative "tool_classifier"
+require_relative "memory"
+require_relative "tool_discoverer"
 
 class Orchestrator
   OLLAMA_URL  = "http://localhost:11434/api/chat"
   MAIN_MODEL  = "gemma3:4b"
   SMALL_MODEL = "gemma3:4b"   # ajusta a gemma3:2b si tienes más RAM
 
-  SYSTEM_PROMPT = <<~PROMPT
-    Eres un asistente útil y conciso. Responde SOLO en español.
-    Responde directamente sin explicar qué vas a hacer.
-  PROMPT
+  TOOLS_DIR = File.join(__dir__, "..", "tools")
+
+  def initialize
+    @classifier = ToolClassifier.new
+    @memory     = Memory.new
+    @discoverer = ToolDiscoverer.new(@classifier, @memory)
+    @loaded_tools = {}
+
+    # Cargar alma del agente como contexto
+    @soul = @memory.load_soul
+  end
+
+  attr_reader :memory
+
+  def system_prompt
+    base = <<~PROMPT
+      Eres un asistente útil y conciso llamado Loica. Responde SOLO en español.
+      Responde directamente sin explicar qué vas a hacer.
+    PROMPT
+
+    # Agregar contexto del alma si existe
+    unless @soul.empty?
+      base += "\n\nContexto sobre ti:\n#{@soul}\n"
+    end
+
+    # Agregar problemas recientes como contexto de aprendizaje
+    problems = @memory.recent_problems(500)
+    unless problems.strip.empty?
+      base += "\n\nProblemas recientes que has tenido (evítalos):\n#{problems}\n"
+    end
+
+    base
+  end
 
   # Prompt para el sub-agente: extraer el argumento limpio de la pregunta
   SUB_PROMPT = <<~PROMPT
@@ -23,12 +54,8 @@ class Orchestrator
     Ejemplo: si preguntan "¿cuánto es 5 por 8?" responde: 5 * 8
     Ejemplo: si preguntan "¿qué tiempo hace en Santiago?" responde: Santiago Chile
     Ejemplo: si preguntan "busca noticias de IA" responde: noticias IA
+    Ejemplo: si preguntan "crea una carpeta proyecto1" responde: crear carpeta proyecto1
   PROMPT
-
-  def initialize
-    @classifier = ToolClassifier.new
-    @loaded_tools = {}
-  end
 
   def chat(user_input, history = [])
     tool_info = @classifier.classify(user_input)
@@ -36,8 +63,34 @@ class Orchestrator
     if tool_info
       run_with_tool(user_input, tool_info, history)
     else
-      ask_model(MAIN_MODEL, build_messages(history, SYSTEM_PROMPT))
+      # Intentar auto-descubrimiento antes de responder sin tool
+      discovered = @discoverer.try_discover(user_input)
+      if discovered
+        # Recargar el clasificador y ejecutar con la nueva tool
+        @classifier.reload!
+        run_with_tool(user_input, discovered, history)
+      else
+        ask_model(MAIN_MODEL, build_messages(history, system_prompt))
+      end
     end
+  end
+
+  # ── Genera un resumen de la conversación para guardar en recuerdos ──────────
+  def summarize_session(history)
+    return if history.empty?
+
+    prompt = <<~MSG
+      Resume esta conversación en 2-3 líneas concisas en español.
+      Menciona los temas principales y las herramientas usadas.
+      Responde SOLO con el resumen, sin encabezados ni bullets.
+
+      Conversación:
+      #{history.last(10).map { |m| "#{m[:role]}: #{m[:content]}" }.join("\n")}
+    MSG
+
+    messages = [{ role: "user", content: prompt }]
+    summary = ask_model(SMALL_MODEL, build_messages(messages, "Resume conversaciones de forma concisa."))
+    @memory.save_conversation(summary, history.length)
   end
 
   private
@@ -49,6 +102,7 @@ class Orchestrator
 
     # Cargar el archivo de la tool (una sola vez por sesión)
     unless load_tool(tool_name, tool_file)
+      @memory.log_problem(tool_name, "Archivo '#{tool_file}' no encontrado", user_input)
       return "⚠️  No encontré el archivo '#{tool_file}' para la herramienta '#{tool_name}'.\n" \
              "Crea el archivo en tools/#{tool_file} con el método self.run(argument)."
     end
@@ -60,6 +114,11 @@ class Orchestrator
     # Ejecutar la tool directamente en Ruby
     result = run_tool_class(tool_name, argument)
 
+    # Registrar problema si la tool devuelve error
+    if result.to_s.start_with?("Error")
+      @memory.log_problem(tool_name, result, argument)
+    end
+
     # El modelo principal convierte el resultado en respuesta natural
     synthesize(user_input, tool_name, argument, result, history)
   end
@@ -68,7 +127,7 @@ class Orchestrator
   def load_tool(tool_name, tool_file)
     return true if @loaded_tools[tool_name]
 
-    path = File.expand_path(File.join(__dir__, "tools", tool_file))
+    path = File.expand_path(File.join(TOOLS_DIR, tool_file))
     return false unless File.exist?(path)
 
     require path
@@ -111,7 +170,7 @@ class Orchestrator
       No menciones el nombre de la herramienta ni el argumento técnico.
     MSG
 
-    messages = build_messages(history, SYSTEM_PROMPT)
+    messages = build_messages(history, system_prompt)
     messages << { role: "user", content: prompt }
     ask_model(MAIN_MODEL, messages)
   end
@@ -133,7 +192,7 @@ class Orchestrator
     "⚠️  Error de conexión: #{e.message}"
   end
 
-  def build_messages(history, system_prompt)
-    [{ role: "system", content: system_prompt }] + history
+  def build_messages(history, sys_prompt)
+    [{ role: "system", content: sys_prompt }] + history
   end
 end

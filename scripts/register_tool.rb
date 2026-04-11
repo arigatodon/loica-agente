@@ -2,14 +2,14 @@
 # frozen_string_literal: true
 
 # Uso:
-#   ruby register_tool.rb
+#   ruby scripts/register_tool.rb
 #
-# Te guía para registrar una nueva tool en tools_index.json
-# y crea el archivo .rb con la estructura base.
+# Te guía para registrar una nueva tool en config/tools_index.json
+# y crea el archivo .rb con la estructura base en tools/.
 
-require_relative "tool_classifier"
+require_relative "../lib/tool_classifier"
 
-puts "\e[36m=== Registrar nueva tool ===\e[0m\n\n"
+puts "\e[36m=== 🐦 Loica — Registrar nueva tool ===\e[0m\n\n"
 
 print "Categoría (ej: clima, traduccion, musica): "
 category = gets.chomp.strip
@@ -38,7 +38,7 @@ classifier.register_tool(
 )
 
 # Crear archivo de la tool si no existe
-tool_path = File.join(__dir__, "tools", file)
+tool_path = File.join(__dir__, "..", "tools", file)
 unless File.exist?(tool_path)
   File.write(tool_path, <<~RUBY)
     #!/usr/bin/env ruby

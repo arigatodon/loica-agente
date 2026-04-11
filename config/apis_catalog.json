@@ -1,0 +1,101 @@
+[
+  {
+    "name": "LibreTranslate",
+    "tool_name": "Translator",
+    "file": "translator.rb",
+    "category": "traduccion",
+    "url": "https://libretranslate.com/translate",
+    "description": "Traduce texto entre idiomas usando LibreTranslate",
+    "keywords": ["traduce", "traducir", "traducción", "traducciones", "translate", "idioma", "al inglés", "al español", "al francés"],
+    "requires_key": false,
+    "template": "translator"
+  },
+  {
+    "name": "ExchangeRate API",
+    "tool_name": "CurrencyConverter",
+    "file": "currency_converter.rb",
+    "category": "finanzas",
+    "url": "https://open.er-api.com/v6/latest",
+    "description": "Convierte entre monedas usando tasas actuales",
+    "keywords": ["convertir", "moneda", "dólar", "dolar", "euro", "peso", "cambio", "divisa", "cuánto vale", "cuanto vale", "tipo de cambio", "tasa de cambio"],
+    "requires_key": false,
+    "template": "currency"
+  },
+  {
+    "name": "JokeAPI",
+    "tool_name": "JokeTeller",
+    "file": "joke_teller.rb",
+    "category": "entretenimiento",
+    "url": "https://v2.jokeapi.dev/joke/Any?lang=es",
+    "description": "Cuenta chistes aleatorios",
+    "keywords": ["chiste", "chistes", "broma", "bromea", "cuéntame un chiste", "cuentame un chiste", "hazme reír", "hazme reir", "algo gracioso", "divertido"],
+    "requires_key": false,
+    "template": "jokes"
+  },
+  {
+    "name": "Free Dictionary API",
+    "tool_name": "Dictionary",
+    "file": "dictionary.rb",
+    "category": "lenguaje",
+    "url": "https://api.dictionaryapi.dev/api/v2/entries/en",
+    "description": "Busca definiciones de palabras en inglés",
+    "keywords": ["definición", "definicion", "define", "significa", "significado", "diccionario", "dictionary", "palabra"],
+    "requires_key": false,
+    "template": "dictionary"
+  },
+  {
+    "name": "IP API",
+    "tool_name": "IPLocator",
+    "file": "ip_locator.rb",
+    "category": "redes",
+    "url": "http://ip-api.com/json/",
+    "description": "Información de geolocalización por IP",
+    "keywords": ["mi ip", "dirección ip", "direccion ip", "geolocalización", "geolocalizacion", "donde estoy", "ubicación ip", "ubicacion ip"],
+    "requires_key": false,
+    "template": "rest_get"
+  },
+  {
+    "name": "Dog Facts API",
+    "tool_name": "DogFacts",
+    "file": "dog_facts.rb",
+    "category": "entretenimiento",
+    "url": "https://dogapi.dog/api/v2/facts",
+    "description": "Datos curiosos sobre perros",
+    "keywords": ["dato de perro", "dato sobre perros", "dato curioso perro", "dog fact", "perros", "curiosidad de perros"],
+    "requires_key": false,
+    "template": "rest_get"
+  },
+  {
+    "name": "Advice Slip API",
+    "tool_name": "AdviceGiver",
+    "file": "advice_giver.rb",
+    "category": "entretenimiento",
+    "url": "https://api.adviceslip.com/advice",
+    "description": "Da consejos aleatorios",
+    "keywords": ["consejo", "aconséjame", "aconsejame", "dame un consejo", "recomendación", "recomendacion", "sugerencia"],
+    "requires_key": false,
+    "template": "rest_get"
+  },
+  {
+    "name": "Quotable API",
+    "tool_name": "QuoteGiver",
+    "file": "quote_giver.rb",
+    "category": "cultura",
+    "url": "https://api.quotable.io/random",
+    "description": "Frases y citas célebres aleatorias",
+    "keywords": ["frase célebre", "frase celebre", "cita", "quote", "frase famosa", "frase motivacional", "inspiración", "inspiracion"],
+    "requires_key": false,
+    "template": "rest_get"
+  },
+  {
+    "name": "Numbers API",
+    "tool_name": "NumberFacts",
+    "file": "number_facts.rb",
+    "category": "cultura",
+    "url": "http://numbersapi.com/random/trivia",
+    "description": "Datos curiosos sobre números",
+    "keywords": ["dato de número", "dato de numero", "curiosidad numérica", "curiosidad numerica", "dato matemático", "dato matematico", "trivial número"],
+    "requires_key": false,
+    "template": "rest_get"
+  }
+]

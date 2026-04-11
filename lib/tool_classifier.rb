@@ -4,7 +4,7 @@
 require "json"
 
 class ToolClassifier
-  INDEX_FILE = File.join(__dir__, "tools_index.json")
+  INDEX_FILE = File.join(__dir__, "..", "config", "tools_index.json")
   MIN_SCORE  = 2
 
   def initialize
@@ -59,10 +59,14 @@ class ToolClassifier
     @index["categories"].flat_map { |c| c["tools"] }
   end
 
+  # Recargar el índice desde disco (útil después de registrar tools nuevas)
+  def reload!
+    @index = load_index
+  end
+
   private
 
   # Keywords largas (>=6 chars) valen 2 pts, cortas valen 1.
-  # Evita que "hoy" o "tiempo" ganen sobre "temperatura" o "pronóstico".
   def score_tool(input, keywords)
     keywords.sum do |kw|
       kw_down = kw.downcase
@@ -83,6 +87,6 @@ class ToolClassifier
   end
 
   def default_index
-    { "version" => "1.1", "categories" => [] }
+    { "version" => "2.0", "categories" => [] }
   end
 end
