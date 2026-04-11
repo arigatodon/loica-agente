@@ -1,5 +1,5 @@
 {
-  "version": "2.0",
+  "version": "2.1",
   "categories": [
     {
       "name": "matematica",
@@ -30,7 +30,7 @@
           "name": "Weather",
           "file": "weather.rb",
           "description": "Clima y temperatura actual de una ciudad",
-          "keywords": ["clima", "temperatura", "lluvia", "llueve", "hace frio", "hace calor", "hace frío", "pronostico", "pronóstico", "tiempo en", "tiempo de", "como esta el tiempo", "cómo está el tiempo", "va a llover", "nublado"]
+          "keywords": ["clima", "temperatura", "lluvia", "llueve", "llovera", "lloverá", "llover", "hace frio", "hace calor", "hace frío", "pronostico", "pronóstico", "tiempo en", "tiempo de", "como esta el tiempo", "cómo está el tiempo", "va a llover", "nublado", "soleado", "granizo", "tormenta", "humedad"]
         }
       ]
     },
@@ -41,7 +41,18 @@
           "name": "WebSearch",
           "file": "web_search.rb",
           "description": "Busca información en la web usando Wikipedia y DuckDuckGo",
-          "keywords": ["busca", "buscar", "busqueda", "búsqueda", "encuentra", "quien es", "quién es", "que es", "qué es", "noticia", "noticias", "ultimo", "último", "reciente", "wikipedia", "informacion de", "información de", "dime sobre", "sabes algo de"]
+          "keywords": ["busca", "buscar", "busqueda", "búsqueda", "encuentra", "quien es", "quién es", "que es", "qué es", "noticia", "noticias", "ultimo", "último", "reciente", "wikipedia", "informacion de", "información de", "dime sobre", "sabes algo de", "investiga", "averigua"]
+        }
+      ]
+    },
+    {
+      "name": "web",
+      "tools": [
+        {
+          "name": "WebScraper",
+          "file": "web_scraper.rb",
+          "description": "Obtiene contenido de páginas web usando Nokogiri y Open-URI",
+          "keywords": ["scraping", "extraer contenido", "obtener página", "scrap", "scrape", "nokogiri", "open-uri"]
         }
       ]
     },
@@ -52,7 +63,18 @@
           "name": "FileManager",
           "file": "file_manager.rb",
           "description": "Crea, lee, lista y gestiona archivos y carpetas en el workspace",
-          "keywords": ["crear archivo", "crear carpeta", "crea archivo", "crea carpeta", "listar archivos", "leer archivo", "eliminar archivo", "mover archivo", "directorio", "carpeta", "folder"]
+          "keywords": ["crear carpeta", "crea carpeta", "listar archivos", "leer archivo", "eliminar archivo", "mover archivo", "renombrar", "directorio", "folder", "borrar archivo", "borrar carpeta"]
+        }
+      ]
+    },
+    {
+      "name": "programacion",
+      "tools": [
+        {
+          "name": "Coder",
+          "file": "coder.rb",
+          "description": "Genera código y crea archivos de programación en el workspace",
+          "keywords": ["programa", "programar", "código", "codigo", "genera código", "genera codigo", "pagina web", "página web", "sitio web", "crea una web", "hacer una web", "html", "javascript", "python", "css", "ruby", "aplicación", "aplicacion", "script", "programacion", "programación", "index.html", "crear archivo", "crea archivo", "crear web"]
         }
       ]
     }

@@ -7,123 +7,308 @@ require "uri"
 require_relative "tool_classifier"
 require_relative "memory"
 require_relative "tool_discoverer"
+require_relative "terminal_ui"
 
 class Orchestrator
   OLLAMA_URL  = "http://localhost:11434/api/chat"
   MAIN_MODEL  = "gemma3:4b"
-  SMALL_MODEL = "gemma3:4b"   # ajusta a gemma3:2b si tienes más RAM
+  SMALL_MODEL = "gemma3:4b"
 
-  TOOLS_DIR = File.join(__dir__, "..", "tools")
+  TOOLS_DIR      = File.join(__dir__, "..", "tools")
+  MAX_ITERATIONS = 5
+
+  # ── Prompts ─────────────────────────────────────────────────────────────────
+  LEAN_PROMPT = "Eres Loica. Responde conciso, directo, en español. No expliques el proceso."
+
+  SUB_PROMPT = <<~PROMPT
+    Extrae SOLO el argumento principal para la herramienta "%s".
+    Responde ÚNICAMENTE con el argumento. Sin comillas, sin explicaciones.
+    Ejemplo: "¿cuánto es 5 por 8?" → 5 * 8
+    Ejemplo: "¿qué tiempo hace en Santiago?" → Santiago Chile
+    Ejemplo: "busca noticias de IA" → noticias IA
+    Ejemplo: "crea una carpeta proyecto1" → crear carpeta proyecto1
+    Ejemplo: "crea una web del clima" → página web que muestre el clima
+  PROMPT
+
+  # Prompt con contexto de pasos anteriores para encadenamiento
+  SUB_PROMPT_WITH_CONTEXT = <<~PROMPT
+    Extrae el argumento para la herramienta "%s".
+    IMPORTANTE: Incorpora los datos de contexto en el argumento.
+
+    Contexto de pasos anteriores:
+    %s
+
+    Combina la solicitud con el contexto para formar un argumento completo y útil.
+    Responde ÚNICAMENTE con el argumento. Sin comillas ni explicaciones.
+  PROMPT
+
+  PLAN_PROMPT = <<~PROMPT
+    Dado el resultado de herramientas, decide:
+    - Si la respuesta es SUFICIENTE para responder al usuario, responde: DONE
+    - Si necesitas OTRA herramienta, responde: TOOL:<consulta específica>
+
+    Herramientas disponibles: Calculator, Datetime, Weather, WebSearch, FileManager, Coder
+    - Calculator: operaciones matemáticas
+    - Weather: clima de una ciudad
+    - WebSearch: buscar información en internet
+    - FileManager: crear/leer/listar/eliminar archivos y carpetas
+    - Coder: generar código (HTML, Ruby, Python, JS) y guardarlo como archivo
+
+    Responde SOLO con DONE o TOOL:<consulta>. Nada más.
+  PROMPT
 
   def initialize
-    @classifier = ToolClassifier.new
-    @memory     = Memory.new
-    @discoverer = ToolDiscoverer.new(@classifier, @memory)
+    @classifier   = ToolClassifier.new
+    @memory       = Memory.new
+    @discoverer   = ToolDiscoverer.new(@classifier, @memory)
     @loaded_tools = {}
-
-    # Cargar alma del agente como contexto
-    @soul = @memory.load_soul
+    @soul         = @memory.load_soul
   end
 
   attr_reader :memory
 
-  def system_prompt
-    base = <<~PROMPT
-      Eres un asistente útil y conciso llamado Loica. Responde SOLO en español.
-      Responde directamente sin explicar qué vas a hacer.
-    PROMPT
-
-    # Agregar contexto del alma si existe
-    unless @soul.empty?
-      base += "\n\nContexto sobre ti:\n#{@soul}\n"
-    end
-
-    # Agregar problemas recientes como contexto de aprendizaje
-    problems = @memory.recent_problems(500)
-    unless problems.strip.empty?
-      base += "\n\nProblemas recientes que has tenido (evítalos):\n#{problems}\n"
-    end
-
+  def full_system_prompt
+    base = "Eres Loica, un asistente conciso. Responde SOLO en español."
+    soul = @soul.to_s.strip
+    base += "\n#{soul}" unless soul.empty?
     base
   end
 
-  # Prompt para el sub-agente: extraer el argumento limpio de la pregunta
-  SUB_PROMPT = <<~PROMPT
-    Extrae el argumento principal de la siguiente pregunta para pasárselo a la herramienta "%s".
-    Responde ÚNICAMENTE con el argumento, sin comillas, sin explicaciones, sin puntuación final.
-    Ejemplo: si preguntan "¿cuánto es 5 por 8?" responde: 5 * 8
-    Ejemplo: si preguntan "¿qué tiempo hace en Santiago?" responde: Santiago Chile
-    Ejemplo: si preguntan "busca noticias de IA" responde: noticias IA
-    Ejemplo: si preguntan "crea una carpeta proyecto1" responde: crear carpeta proyecto1
-  PROMPT
-
+  # ── Chat principal con iteración autónoma ───────────────────────────────────
   def chat(user_input, history = [])
-    tool_info = @classifier.classify(user_input)
+    TerminalUI.begin_processing
 
-    if tool_info
-      run_with_tool(user_input, tool_info, history)
-    else
-      # Intentar auto-descubrimiento antes de responder sin tool
-      discovered = @discoverer.try_discover(user_input)
-      if discovered
-        # Recargar el clasificador y ejecutar con la nueva tool
-        @classifier.reload!
-        run_with_tool(user_input, discovered, history)
+    tool_info = classify_input(user_input)
+
+    # Sin tool → respuesta directa del modelo
+    unless tool_info
+      TerminalUI.step_work("sin herramienta, respondiendo directo")
+      response = ask_with_spinner("generando respuesta",
+        MAIN_MODEL, build_messages(history, full_system_prompt))
+      TerminalUI.end_processing
+      TerminalUI.response_start
+      TerminalUI.response_token(response)
+      TerminalUI.response_end
+      # Guardar interacción directa (sin herramienta)
+      @memory.save_conversation("Interacción directa: #{response.to_s[0..100]}", 2) if response.to_s.length > 10
+      return response
+    end
+
+    # ── Loop de iteración autónoma ──────────────────────────────────────────
+    results_chain = []
+    current_input = user_input
+    iteration = 0
+
+    loop do
+      iteration += 1
+      break if iteration > MAX_ITERATIONS
+
+      tool_name = tool_info["name"]
+      tool_file = tool_info["file"]
+
+      # Cargar tool
+      unless load_tool(tool_name, tool_file)
+        TerminalUI.step_fail("#{tool_name}", "archivo '#{tool_file}' no encontrado")
+        @memory.log_problem(tool_name, "Archivo '#{tool_file}' no encontrado", current_input)
+        break
+      end
+
+      # Extraer argumento (con contexto si hay pasos previos)
+      TerminalUI.step_work("extrayendo argumento", tool_name)
+      if results_chain.any?
+        argument = extract_argument_with_context(current_input, tool_name, results_chain)
       else
-        ask_model(MAIN_MODEL, build_messages(history, system_prompt))
+        argument = extract_argument(current_input, tool_name)
+      end
+      TerminalUI.step_ok("argumento", "\"#{argument[0..60]}\"")
+
+      # Ejecutar tool con spinner
+      TerminalUI.step_tool("#{tool_name}.run()", "ejecutando...")
+      sp = TerminalUI.spinner("ejecutando #{tool_name}")
+      result = run_tool_class(tool_name, argument)
+      sp.stop
+
+      if result.to_s.start_with?("Error")
+        TerminalUI.step_fail(tool_name, result.to_s[0..80])
+        @memory.log_problem(tool_name, result, argument)
+      else
+        TerminalUI.step_ok("#{tool_name} completado", "#{result.to_s.length} chars")
+      end
+
+      results_chain << { tool: tool_name, argument: argument, result: result, is_error: result.to_s.include?("Error") || result.to_s.include?("Timeout") || result.to_s.include?("⚠️") }
+
+      # ¿Necesita otra tool?
+      if iteration < MAX_ITERATIONS
+        TerminalUI.step_work("planificando siguiente paso")
+        next_action = decide_next(user_input, results_chain)
+
+        if next_action.start_with?("TOOL:")
+          next_query = next_action.sub("TOOL:", "").strip
+          TerminalUI.step_discover("encadenando herramienta", "\"#{next_query[0..50]}\"")
+
+          tool_info = classify_input(next_query)
+
+          if tool_info
+            current_input = next_query
+            next
+          else
+            TerminalUI.step_work("no hay tool para eso, sintetizando")
+            break
+          end
+        else
+          TerminalUI.step_ok("plan completo")
+          break
+        end
+      else
+        TerminalUI.step_ok("máximo de pasos alcanzado")
+        break
       end
     end
+
+    # Sintetizar todos los resultados con streaming
+    TerminalUI.step_work("sintetizando respuesta", "streaming")
+    TerminalUI.end_processing
+
+    response = synthesize_chain(user_input, results_chain, history)
+    # Guardar cada interacción con herramienta
+    @memory.save_conversation("Herramienta #{results_chain.first[:tool]}: #{response.to_s[0..100]}", history.length + 2) if response.to_s.length > 10
+    response
   end
 
-  # ── Genera un resumen de la conversación para guardar en recuerdos ──────────
+  # ── Listar tools disponibles ────────────────────────────────────────────────
+  def list_tools
+    @classifier.list_tools
+  end
+
+  # ── Resumen de sesión ───────────────────────────────────────────────────────
   def summarize_session(history)
     return if history.empty?
 
-    prompt = <<~MSG
-      Resume esta conversación en 2-3 líneas concisas en español.
-      Menciona los temas principales y las herramientas usadas.
-      Responde SOLO con el resumen, sin encabezados ni bullets.
+    TerminalUI.system_msg("guardando recuerdos de la sesión...")
 
-      Conversación:
-      #{history.last(10).map { |m| "#{m[:role]}: #{m[:content]}" }.join("\n")}
+    prompt = <<~MSG
+      Resume en 2 líneas concisas en español. Menciona temas y herramientas usadas.
+      #{history.last(6).map { |m| "#{m[:role]}: #{m[:content][0..100]}" }.join("\n")}
     MSG
 
-    messages = [{ role: "user", content: prompt }]
-    summary = ask_model(SMALL_MODEL, build_messages(messages, "Resume conversaciones de forma concisa."))
+    summary = ask_model(SMALL_MODEL, [
+      { role: "system", content: "Resume conversaciones." },
+      { role: "user", content: prompt }
+    ])
     @memory.save_conversation(summary, history.length)
+    TerminalUI.system_msg("recuerdos guardados ✓")
   end
 
   private
 
-  # ── Sub-agente: extrae argumento y ejecuta tool ─────────────────────────────
-  def run_with_tool(user_input, tool_info, history)
-    tool_name = tool_info["name"]
-    tool_file = tool_info["file"]
+  # ── Clasifica input: busca tool o intenta descubrir ─────────────────────────
+  def classify_input(user_input)
+    TerminalUI.step_work("clasificando consulta")
 
-    # Cargar el archivo de la tool (una sola vez por sesión)
-    unless load_tool(tool_name, tool_file)
-      @memory.log_problem(tool_name, "Archivo '#{tool_file}' no encontrado", user_input)
-      return "⚠️  No encontré el archivo '#{tool_file}' para la herramienta '#{tool_name}'.\n" \
-             "Crea el archivo en tools/#{tool_file} con el método self.run(argument)."
+    tool_info = @classifier.classify(user_input)
+
+    if tool_info
+      TerminalUI.step_ok("herramienta encontrada", tool_info["name"])
+      return tool_info
     end
 
-    # Sub-agente pequeño extrae el argumento limpio
-    argument = extract_argument(user_input, tool_name)
-    puts "\e[90m[tool] #{tool_name}.run(\"#{argument}\")\e[0m"
+    # Intentar auto-descubrimiento
+    TerminalUI.step_work("buscando en catálogo de APIs")
+    discovered = @discoverer.try_discover(user_input)
 
-    # Ejecutar la tool directamente en Ruby
-    result = run_tool_class(tool_name, argument)
-
-    # Registrar problema si la tool devuelve error
-    if result.to_s.start_with?("Error")
-      @memory.log_problem(tool_name, result, argument)
+    if discovered
+      @classifier.reload!
+      TerminalUI.step_discover("tool auto-instalada", discovered["name"])
+      return discovered
     end
 
-    # El modelo principal convierte el resultado en respuesta natural
-    synthesize(user_input, tool_name, argument, result, history)
+    TerminalUI.step_fail("sin herramienta disponible")
+    nil
   end
 
-  # ── Carga la clase Ruby de la tool ─────────────────────────────────────────
+  # ── Planificador: ¿necesita otra tool? ──────────────────────────────────────
+  def decide_next(user_input, results_chain)
+    summary = results_chain.map { |r|
+      "#{r[:tool]}(\"#{r[:argument][0..80]}\") → #{r[:result].to_s[0..200]}"
+    }.join("\n")
+
+    prompt = <<~MSG
+      Pregunta del usuario: "#{user_input}"
+      Resultados obtenidos:
+      #{summary}
+      ¿El resultado es suficiente o necesitas otra herramienta?
+    MSG
+
+    raw = ask_model(SMALL_MODEL, [
+      { role: "system", content: PLAN_PROMPT },
+      { role: "user",   content: prompt }
+    ])
+
+    raw.strip.lines.first.to_s.strip
+  rescue => e
+    "DONE"
+  end
+
+  # ── Extrae argumento (sin contexto previo) ──────────────────────────────────
+  def extract_argument(user_input, tool_name)
+    system_msg = format(SUB_PROMPT, tool_name)
+    raw = ask_model(SMALL_MODEL, [
+      { role: "system", content: system_msg },
+      { role: "user",   content: user_input }
+    ])
+
+    arg = raw.gsub(/^(argumento|respuesta|resultado)[:\s]+/i, "").strip
+    arg.empty? ? user_input : arg
+  end
+
+  # ── Extrae argumento CON contexto de pasos previos ──────────────────────────
+  def extract_argument_with_context(user_input, tool_name, results_chain)
+    context = results_chain.map { |r|
+      "#{r[:tool]}: #{r[:result].to_s[0..500]}"
+    }.join("\n")
+
+    system_msg = format(SUB_PROMPT_WITH_CONTEXT, tool_name, context)
+    raw = ask_model(SMALL_MODEL, [
+      { role: "system", content: system_msg },
+      { role: "user",   content: user_input }
+    ])
+
+    arg = raw.gsub(/^(argumento|respuesta|resultado)[:\s]+/i, "").strip
+    arg.empty? ? user_input : arg
+  end
+
+  # ── Sintetiza cadena de resultados con streaming ────────────────────────────
+  def synthesize_chain(user_input, results_chain, history)
+    if results_chain.length == 1
+      r = results_chain.first
+      prompt = <<~MSG
+        Pregunta: "#{user_input}"
+        Herramienta: #{r[:tool]} → #{r[:result].to_s[0..800]}
+        Responde natural y directo al usuario en español.
+      MSG
+    else
+      chain_text = results_chain.map.with_index { |r, i|
+        "Paso #{i+1}: #{r[:tool]} → #{r[:result].to_s[0..400]}"
+      }.join("\n")
+
+      prompt = <<~MSG
+        Pregunta: "#{user_input}"
+        Pasos ejecutados:
+        #{chain_text}
+        Integra todos los resultados en una respuesta natural y directa en español.
+      MSG
+    end
+
+    TerminalUI.response_start
+    response = stream_response(MAIN_MODEL, [
+      { role: "system", content: LEAN_PROMPT },
+      { role: "user",   content: prompt }
+    ])
+    TerminalUI.response_end
+    response
+  end
+
+  # ── Carga clase Ruby de la tool ─────────────────────────────────────────────
   def load_tool(tool_name, tool_file)
     return true if @loaded_tools[tool_name]
 
@@ -134,19 +319,7 @@ class Orchestrator
     @loaded_tools[tool_name] = true
     true
   rescue LoadError => e
-    puts "\e[31m[error] No se pudo cargar #{tool_file}: #{e.message}\e[0m"
     false
-  end
-
-  # ── Sub-agente pequeño: extrae el argumento de la pregunta ──────────────────
-  def extract_argument(user_input, tool_name)
-    system_msg = format(SUB_PROMPT, tool_name)
-    messages   = [{ role: "user", content: user_input }]
-    raw = ask_model(SMALL_MODEL, build_messages(messages, system_msg))
-
-    # Fallback: si el modelo devuelve algo raro, usar el input original
-    arg = raw.gsub(/^(argumento|respuesta|resultado)[:\s]+/i, "").strip
-    arg.empty? ? user_input : arg
   end
 
   # ── Ejecuta la clase de la tool ─────────────────────────────────────────────
@@ -154,28 +327,20 @@ class Orchestrator
     tool_class = Object.const_get(tool_name)
     tool_class.run(argument)
   rescue NameError
-    "Error: la clase '#{tool_name}' no está definida en su archivo."
+    "Error: la clase '#{tool_name}' no está definida."
   rescue => e
     "Error al ejecutar '#{tool_name}': #{e.message}"
   end
 
-  # ── El modelo principal convierte el resultado en lenguaje natural ───────────
-  def synthesize(user_input, tool_name, argument, result, history)
-    prompt = <<~MSG
-      El usuario preguntó: "#{user_input}"
-      Usaste la herramienta #{tool_name} con el argumento "#{argument}".
-      El resultado fue: #{result}
-
-      Redacta una respuesta natural, concisa y directa en español para el usuario.
-      No menciones el nombre de la herramienta ni el argumento técnico.
-    MSG
-
-    messages = build_messages(history, system_prompt)
-    messages << { role: "user", content: prompt }
-    ask_model(MAIN_MODEL, messages)
+  # ── Llamada a Ollama con spinner visual ─────────────────────────────────────
+  def ask_with_spinner(label, model, messages)
+    sp = TerminalUI.spinner(label)
+    result = ask_model(model, messages)
+    sp.stop(label)
+    result
   end
 
-  # ── Llamada a Ollama ────────────────────────────────────────────────────────
+  # ── Llamada a Ollama (sin streaming) ────────────────────────────────────────
   def ask_model(model, messages)
     uri  = URI(OLLAMA_URL)
     body = { model: model, messages: messages, stream: false }.to_json
@@ -188,8 +353,51 @@ class Orchestrator
     data.dig("message", "content")&.strip || "(sin respuesta)"
   rescue Errno::ECONNREFUSED
     "⚠️  Ollama no está corriendo. Inicia con: ollama serve"
+  rescue Net::ReadTimeout
+    "⚠️  Timeout del modelo."
   rescue => e
-    "⚠️  Error de conexión: #{e.message}"
+    "⚠️  Error: #{e.message}"
+  end
+
+  # ── Streaming: token por token ──────────────────────────────────────────────
+  def stream_response(model, messages)
+    uri  = URI(OLLAMA_URL)
+    body = { model: model, messages: messages, stream: true }.to_json
+
+    req = Net::HTTP::Post.new(uri, "Content-Type" => "application/json")
+    req.body = body
+
+    full_response = ""
+
+    Net::HTTP.start(uri.host, uri.port, read_timeout: 120) do |http|
+      http.request(req) do |res|
+        res.read_body do |chunk|
+          chunk.each_line do |line|
+            next if line.strip.empty?
+            begin
+              data = JSON.parse(line)
+              token = data.dig("message", "content")
+              if token
+                TerminalUI.response_token(token)
+                full_response += token
+              end
+            rescue JSON::ParserError
+              next
+            end
+          end
+        end
+      end
+    end
+
+    full_response.strip
+  rescue Errno::ECONNREFUSED
+    TerminalUI.response_token("⚠️  Ollama no está corriendo.")
+    ""
+  rescue Net::ReadTimeout
+    full_response.strip.empty? ? "⚠️  Timeout" : full_response.strip
+  rescue => e
+    TerminalUI.response_token("⚠️  #{e.message}")
+    full_response.strip
   end
 
   def build_messages(history, sys_prompt)

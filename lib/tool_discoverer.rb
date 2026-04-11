@@ -40,7 +40,7 @@ class ToolDiscoverer
     return nil if best_score < MIN_MATCH || best_match.nil?
 
     # Instalar automáticamente la tool
-    puts "\e[33m[discoverer] Auto-instalando tool: #{best_match["tool_name"]} (#{best_match["name"]})\e[0m"
+    # Display manejado por orchestrator via TerminalUI
     install_tool(best_match)
   end
 
@@ -56,7 +56,7 @@ class ToolDiscoverer
     unless File.exist?(tool_path)
       code = generate_tool_code(api_info)
       File.write(tool_path, code)
-      puts "\e[32m[discoverer] ✓ Archivo #{tool_file} creado\e[0m"
+      # Display manejado por orchestrator via TerminalUI
     end
 
     # Registrar en el clasificador

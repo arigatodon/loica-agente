@@ -11,35 +11,17 @@ require "uri"
 class WebSearch
   # ── Punto de entrada ────────────────────────────────────────────────────────
   def self.run(query)
-    puts "\e[90m[web_search] Buscando: #{query}\e[0m"
-
-    # Backend 1: Wikipedia en español
     result = try_wikipedia(query)
-    if result
-      puts "\e[90m[web_search] ✓ Resultado de Wikipedia\e[0m"
-      return result
-    end
+    return result if result
 
-    # Backend 2: Wikipedia en inglés
     result = try_wikipedia(query, lang: "en")
-    if result
-      puts "\e[90m[web_search] ✓ Resultado de Wikipedia (EN)\e[0m"
-      return result
-    end
+    return result if result
 
-    # Backend 3: DuckDuckGo Instant Answer API
     result = try_duckduckgo_api(query)
-    if result
-      puts "\e[90m[web_search] ✓ Resultado de DuckDuckGo API\e[0m"
-      return result
-    end
+    return result if result
 
-    # Backend 4: DuckDuckGo HTML scraping ligero
     result = try_duckduckgo_html(query)
-    if result
-      puts "\e[90m[web_search] ✓ Resultado de DuckDuckGo HTML\e[0m"
-      return result
-    end
+    return result if result
 
     "No encontré resultados para '#{query}'. Intenta reformular la búsqueda con más contexto."
   rescue => e
@@ -96,7 +78,7 @@ class WebSearch
     # Limitar longitud para no saturar el contexto del modelo
     extract.length > 1500 ? extract[0..1500] + "..." : extract
   rescue => e
-    puts "\e[90m[web_search] Wikipedia #{lang} error: #{e.message}\e[0m"
+    # error silencioso — fallback al siguiente backend
     nil
   end
 
@@ -117,7 +99,7 @@ class WebSearch
     result ||= related.to_s.empty? ? nil : related
     result
   rescue => e
-    puts "\e[90m[web_search] DuckDuckGo API error: #{e.message}\e[0m"
+    # error silencioso — fallback al siguiente backend
     nil
   end
 
@@ -143,7 +125,7 @@ class WebSearch
 
     snippets.join(" | ")
   rescue => e
-    puts "\e[90m[web_search] DuckDuckGo HTML error: #{e.message}\e[0m"
+    # error silencioso — fallback al siguiente backend
     nil
   end
 end

@@ -20,7 +20,7 @@ class ToolClassifier
     @index["categories"].each do |category|
       category["tools"].each do |tool|
         score = score_tool(input_down, tool["keywords"])
-        if score > best_score
+        if score >= best_score
           best_score = score
           best_match = tool
         end
@@ -29,7 +29,7 @@ class ToolClassifier
 
     return nil if best_score < MIN_SCORE
 
-    puts "\e[90m[classifier] Tool: #{best_match["name"]} (score: #{best_score})\e[0m"
+    # Display manejado por orchestrator via TerminalUI
     best_match
   end
 
@@ -51,7 +51,7 @@ class ToolClassifier
     end
 
     save_index
-    puts "\e[32m[classifier] Tool '#{tool_name}' registrada en categoría '#{category_name}'.\e[0m"
+    # Display manejado por orchestrator/discoverer via TerminalUI
     new_tool
   end
 

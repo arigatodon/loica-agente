@@ -1,0 +1,6 @@
+workspace/
+tmp/
+log/*.log
+.env
+*.gem
+.bundle/

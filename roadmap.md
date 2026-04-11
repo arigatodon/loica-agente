@@ -17,7 +17,7 @@
 
 ---
 
-## ✅ v2.0 — Arquitectura Modular (actual)
+## ✅ v2.0 — Arquitectura Modular
 - [x] Reestructuración en carpetas: `lib/`, `tools/`, `config/`, `memory/`, `workspace/`, `scripts/`
 - [x] Sistema de memoria persistente
   - [x] `soul.md` — personalidad y contexto del agente
@@ -31,22 +31,44 @@
 - [x] Auto-descubrimiento de tools
   - [x] Catálogo local de APIs gratuitas (`apis_catalog.json`)
   - [x] Generación automática de archivos .rb para nuevas tools
-  - [x] Registro automático en `tools_index.json`
-  - [x] Templates: translator, currency, jokes, dictionary, rest_get, rest_post
-- [x] Catálogo pre-cargado con 9 APIs gratuitas:
-  - LibreTranslate, ExchangeRate, JokeAPI, Free Dictionary, IP API,
-    Dog Facts, Advice Slip, Quotable, Numbers API
+  - [x] Templates: translator, currency, jokes, dictionary, rest_get
 
 ---
 
-## 🔮 v2.1 — Próximas mejoras planificadas
+## ✅ v2.1 — Iteración Autónoma + Coder (actual)
+- [x] **Loop de iteración autónoma** — hasta 5 tools encadenadas por turno
+- [x] **Planificador inteligente** — el modelo decide si necesita otra tool o puede responder
+- [x] **Contexto entre tools** — los resultados de un paso se pasan al siguiente
+- [x] **Tool: Coder** — genera código (HTML, Ruby, Python, JS, CSS) con Ollama
+  - [x] Detecta tipo de archivo y nombre automáticamente
+  - [x] Limpia fences de markdown del output del modelo
+  - [x] Escribe archivos funcionales en workspace/
+- [x] **Interfaz hacker** — TerminalUI con timestamps, iconos, colores matrix
+  - [x] Spinner animado durante ejecución de tools
+  - [x] Streaming token-por-token para respuestas
+  - [x] Log visual de cada paso del agente
+- [x] **Slash commands** — comandos rápidos del usuario
+  - [x] `/help` — ayuda y lista de comandos
+  - [x] `/tools` — listar herramientas disponibles
+  - [x] `/workspace` — listar archivos del workspace
+  - [x] `/memory` — ver recuerdos recientes
+  - [x] `/problems` — ver problemas registrados
+  - [x] `/soul` — ver personalidad del agente
+  - [x] `/clear` — limpiar pantalla
+  - [x] `/exit` — salir
+- [x] **Fix keywords Weather** — "llovera", "lloverá", "llover", "soleado", etc.
+- [x] **Tiebreaker de clasificador** — Coder prevalece sobre FileManager para código
+
+---
+
+## 🔮 v2.2 — Próximas mejoras planificadas
 - [ ] Búsqueda web con Brave Search API (API key configurable)
 - [ ] Descubrimiento dinámico de APIs desde GitHub (public-apis)
-- [ ] Historial de herramientas usadas por sesión
-- [ ] Comando `/tools` para listar herramientas disponibles
-- [ ] Comando `/memory` para consultar recuerdos
-- [ ] Mejorar tool de archivos con templates para mini-apps (HTML, Ruby, Python)
+- [ ] Ejecución de código generado en sandbox (Ruby, Python)
+- [ ] Templates pre-hechos para mini-apps (TODO app, API REST, etc.)
+- [ ] Mejorar Coder para editar archivos existentes (no solo crear)
 - [ ] Sistema de plugins con hot-reload
+- [ ] Historial de herramientas usadas por sesión
 
 ---
 
@@ -54,7 +76,6 @@
 - [ ] Interface web local (Sinatra/Roda)
 - [ ] RAG sobre documentos del workspace
 - [ ] Encadenamiento de tools (pipeline)
-- [ ] Ejecución de código generado en sandbox
 - [ ] Integración con Git para versionado del workspace
 - [ ] Multi-agente con especialización por dominio
 - [ ] Soporte para múltiples modelos (Llama, Phi, Qwen)
