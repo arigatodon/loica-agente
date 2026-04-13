@@ -121,6 +121,17 @@
           "keywords": ["memoria", "recuerdos", "qué tienes en memoria", "recuerda", "historial", "busca en memoria", "qué sabes de mi", "problemas"]
         }
       ]
+    },
+    {
+      "name": "excel",
+      "tools": [
+        {
+          "name": "ExcelTool",
+          "file": "excel_tool.rb",
+          "description": "Lee, crea y manipula archivos Excel (.xlsx) en el workspace",
+          "keywords": ["excel", "xlsx", "hoja de cálculo", "hoja de calculo", "crear excel", "leer excel", "editar excel", "archivo xlsx", "datos en excel", "tabla", "filas", "columnas"]
+        }
+      ]
     }
   ]
 }

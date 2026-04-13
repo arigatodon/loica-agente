@@ -1,6 +1,11 @@
 workspace/
 tmp/
-log/*.log
+log/
+memory/
 .env
+.env.*
+*.log
 *.gem
 .bundle/
+.claude/
+.ruby-lsp/

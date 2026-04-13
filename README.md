@@ -70,6 +70,7 @@ ruby main.rb
   ⚙ WebSearch   → Búsqueda web
   ⚙ FileManager → Gestión de archivos/carpetas
   ⚙ Coder       → Genera código con IA
+  ⚙ ExcelTool   → Lee, crea y manipula archivos Excel (.xlsx)
 ```
 
 ## Estructura del Proyecto
@@ -93,7 +94,8 @@ loica0.2/
 │   ├── weather.rb               ← Clima vía Open-Meteo
 │   ├── web_search.rb            ← Búsqueda web (Wikipedia + DuckDuckGo)
 │   ├── file_manager.rb          ← Gestión de archivos/carpetas
-│   └── coder.rb                 ← Genera código con Ollama
+│   ├── coder.rb                 ← Genera código con Ollama
+│   └── excel_tool.rb            ← Lee, crea y manipula archivos Excel (.xlsx)
 │
 ├── config/                      ← Configuración
 │   ├── tools_index.json         ← Registro de tools + keywords

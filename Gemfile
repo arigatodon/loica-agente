@@ -4,5 +4,6 @@ source "https://rubygems.org"
 
 ruby "~> 3.0"
 
-gem "gosu", "~> 0.16"
 gem "nokogiri", "~> 1.16"
+gem "roo", "~> 2.10"
+gem "caxlsx", "~> 4.0"
