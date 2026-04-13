@@ -1,34 +1,35 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-require "json"
-require "net/http"
-require "uri"
-require_relative "tool_classifier"
-require_relative "memory"
-require_relative "tool_discoverer"
-require_relative "terminal_ui"
+require 'json'
+require 'net/http'
+require 'uri'
+require_relative 'tool_classifier'
+require_relative 'memory'
+require_relative 'tool_discoverer'
+require_relative 'terminal_ui'
+require_relative 'agent_logger'
 
 class Orchestrator
-  OLLAMA_URL  = "http://localhost:11434/api/chat"
+  OLLAMA_URL = 'http://localhost:11434/api/chat'
 
   # Estrategia de modelos por propósito
   MODELS = {
-    orchestrator: "gemma4:latest",      # Planificación, razonamiento complejo
-    tool_execution: "gemma3:4b",       # Ejecutar tools, extraer argumentos
-    final_response: "gemma3:4b", #"minimax-m2.7:cloud", # Respuesta final al usuario (mejor redacción)
-    fast_response: "gemma3:1b",         # Respuestas rápidas y simples
-    vision: "glm-ocr:latest"            # Análisis de imágenes
+    orchestrator: 'gemma3:4b', # Planificación, razonamiento complejo
+    tool_execution: 'gemma3:4b',    # Ejecutar tools, extraer argumentos
+    final_response: 'gemma3:4b',    # Respuesta final al usuario
+    fast_response: 'gemma3:1b',      # Respuestas rápidas y simples
+    vision: 'glm-ocr:latest'         # Análisis de imágenes
   }
 
-  MAIN_MODEL  = "gemma3:4b"
-  SMALL_MODEL = "gemma3:4b"
+  MAIN_MODEL  = 'gemma3:4b'
+  SMALL_MODEL = 'gemma3:4b'
 
-  TOOLS_DIR      = File.join(__dir__, "..", "tools")
+  TOOLS_DIR      = File.join(__dir__, '..', 'tools')
   MAX_ITERATIONS = 5
 
   # ── Prompts ─────────────────────────────────────────────────────────────────
-  LEAN_PROMPT = "Eres Loica. Responde conciso, directo, en español. No expliques el proceso."
+  LEAN_PROMPT = 'Eres Loica. Responde conciso, directo, en español. No expliques el proceso.'
 
   SUB_PROMPT = <<~PROMPT
     Extrae SOLO el argumento principal para la herramienta "%s".
@@ -73,12 +74,14 @@ class Orchestrator
     @discoverer   = ToolDiscoverer.new(@classifier, @memory)
     @loaded_tools = {}
     @soul         = @memory.load_soul
+    @logger       = AgentLogger.new
+    @session_id   = Time.now.to_i
   end
 
-  attr_reader :memory
+  attr_reader :memory, :logger
 
   def full_system_prompt
-    base = "Eres Loica, un asistente conciso. Responde SOLO en español."
+    base = 'Eres Loica, un asistente conciso. Responde SOLO en español.'
     soul = @soul.to_s.strip
     base += "\n#{soul}" unless soul.empty?
     base
@@ -86,21 +89,36 @@ class Orchestrator
 
   # ── Chat principal con iteración autónoma ───────────────────────────────────
   def chat(user_input, history = [])
+    start_time = Time.now
+    @logger.log_start(user_input, @session_id)
+
     TerminalUI.begin_processing
+
+    # Detectar múltiples preguntas
+    questions = split_multiplex_query(user_input)
+
+    if questions.length > 1
+      TerminalUI.step_work("detectando #{questions.length} preguntas separadas")
+      return handle_multiplex(questions, history)
+    end
 
     tool_info = classify_input(user_input)
 
     # Sin tool → respuesta directa del modelo (usa mejor modelo para redacción)
     unless tool_info
-      TerminalUI.step_work("sin herramienta, respondiendo directo")
-      response = ask_with_spinner("generando respuesta",
-        MODELS[:final_response], build_messages(history, full_system_prompt))
+      step_start = Time.now
+      TerminalUI.step_work('sin herramienta, respondiendo directo')
+      response = ask_with_spinner('generando respuesta',
+                                  MODELS[:final_response], build_messages(history, full_system_prompt))
+      step_ms = ((Time.now - step_start) * 1000).round
       TerminalUI.end_processing
       TerminalUI.response_start
       TerminalUI.response_token(response)
       TerminalUI.response_end
-      # Guardar interacción directa (sin herramienta)
+      @logger.log_step(tool: 'direct', argument: '-', result: response, duration_ms: step_ms)
       @memory.save_conversation("Interacción directa: #{response.to_s[0..100]}", 2) if response.to_s.length > 10
+      total_ms = ((Time.now - start_time) * 1000).round
+      @logger.log_end(final_response: response, total_ms: total_ms)
       return response
     end
 
@@ -113,48 +131,56 @@ class Orchestrator
       iteration += 1
       break if iteration > MAX_ITERATIONS
 
-      tool_name = tool_info["name"]
-      tool_file = tool_info["file"]
+      tool_name = tool_info['name']
+      tool_file = tool_info['file']
 
       # Cargar tool
       unless load_tool(tool_name, tool_file)
         TerminalUI.step_fail("#{tool_name}", "archivo '#{tool_file}' no encontrado")
         @memory.log_problem(tool_name, "Archivo '#{tool_file}' no encontrado", current_input)
+        @logger.log_error(tool: tool_name, error: 'file not found', duration_ms: 0)
         break
       end
 
       # Extraer argumento (con contexto si hay pasos previos)
-      TerminalUI.step_work("extrayendo argumento", tool_name)
-      if results_chain.any?
-        argument = extract_argument_with_context(current_input, tool_name, results_chain)
-      else
-        argument = extract_argument(current_input, tool_name)
-      end
-      TerminalUI.step_ok("argumento", "\"#{argument[0..60]}\"")
+      TerminalUI.step_work('extrayendo argumento', tool_name)
+      arg_start = Time.now
+      argument = if results_chain.any?
+                   extract_argument_with_context(current_input, tool_name, results_chain)
+                 else
+                   extract_argument(current_input, tool_name)
+                 end
+      ((Time.now - arg_start) * 1000).round
+      TerminalUI.step_ok('argumento', "\"#{argument[0..60]}\"")
 
       # Ejecutar tool con spinner
-      TerminalUI.step_tool("#{tool_name}.run()", "ejecutando...")
+      TerminalUI.step_tool("#{tool_name}.run()", 'ejecutando...')
+      tool_start = Time.now
       sp = TerminalUI.spinner("ejecutando #{tool_name}")
       result = run_tool_class(tool_name, argument)
+      tool_ms = ((Time.now - tool_start) * 1000).round
       sp.stop
 
-      if result.to_s.start_with?("Error")
+      if result.to_s.start_with?('Error')
         TerminalUI.step_fail(tool_name, result.to_s[0..80])
         @memory.log_problem(tool_name, result, argument)
+        @logger.log_error(tool: tool_name, error: result, duration_ms: tool_ms)
       else
         TerminalUI.step_ok("#{tool_name} completado", "#{result.to_s.length} chars")
+        @logger.log_step(tool: tool_name, argument: argument, result: result, duration_ms: tool_ms)
       end
 
-      results_chain << { tool: tool_name, argument: argument, result: result, is_error: result.to_s.include?("Error") || result.to_s.include?("Timeout") || result.to_s.include?("⚠️") }
+      results_chain << { tool: tool_name, argument: argument, result: result,
+                         is_error: result.to_s.include?('Error') || result.to_s.include?('Timeout') || result.to_s.include?('⚠️') }
 
       # ¿Necesita otra tool?
       if iteration < MAX_ITERATIONS
-        TerminalUI.step_work("planificando siguiente paso")
+        TerminalUI.step_work('planificando siguiente paso')
         next_action = decide_next(user_input, results_chain)
 
-        if next_action.start_with?("TOOL:")
-          next_query = next_action.sub("TOOL:", "").strip
-          TerminalUI.step_discover("encadenando herramienta", "\"#{next_query[0..50]}\"")
+        if next_action.start_with?('TOOL:')
+          next_query = next_action.sub('TOOL:', '').strip
+          TerminalUI.step_discover('encadenando herramienta', "\"#{next_query[0..50]}\"")
 
           tool_info = classify_input(next_query)
 
@@ -162,26 +188,35 @@ class Orchestrator
             current_input = next_query
             next
           else
-            TerminalUI.step_work("no hay tool para eso, sintetizando")
+            TerminalUI.step_work('no hay tool para eso, sintetizando')
             break
           end
         else
-          TerminalUI.step_ok("plan completo")
+          TerminalUI.step_ok('plan completo')
           break
         end
       else
-        TerminalUI.step_ok("máximo de pasos alcanzado")
+        TerminalUI.step_ok('máximo de pasos alcanzado')
         break
       end
     end
 
     # Sintetizar todos los resultados con streaming
-    TerminalUI.step_work("sintetizando respuesta", "streaming")
+    TerminalUI.step_work('sintetizando respuesta', 'streaming')
     TerminalUI.end_processing
+    synth_start = Time.now
+
+    synth_ms = ((Time.now - synth_start) * 1000).round
 
     response = synthesize_chain(user_input, results_chain, history)
     # Guardar cada interacción con herramienta
-    @memory.save_conversation("Herramienta #{results_chain.first[:tool]}: #{response.to_s[0..100]}", history.length + 2) if response.to_s.length > 10
+    if response.to_s.length > 10
+      @memory.save_conversation("Herramienta #{results_chain.first[:tool]}: #{response.to_s[0..100]}",
+                                history.length + 2)
+    end
+    total_ms = ((Time.now - start_time) * 1000).round
+    @logger.log_step(tool: 'synthesize', argument: '-', result: response, duration_ms: synth_ms)
+    @logger.log_end(final_response: response, total_ms: total_ms)
     response
   end
 
@@ -194,7 +229,7 @@ class Orchestrator
   def summarize_session(history)
     return if history.empty?
 
-    TerminalUI.system_msg("guardando recuerdos de la sesión...")
+    TerminalUI.system_msg('guardando recuerdos de la sesión...')
 
     prompt = <<~MSG
       Resume en 2 líneas concisas en español. Menciona temas y herramientas usadas.
@@ -202,45 +237,113 @@ class Orchestrator
     MSG
 
     summary = ask_model(SMALL_MODEL, [
-      { role: "system", content: "Resume conversaciones." },
-      { role: "user", content: prompt }
-    ])
+                          { role: 'system', content: 'Resume conversaciones.' },
+                          { role: 'user', content: prompt }
+                        ])
     @memory.save_conversation(summary, history.length)
-    TerminalUI.system_msg("recuerdos guardados ✓")
+    TerminalUI.system_msg('recuerdos guardados ✓')
   end
 
   private
 
+  # ── Detecta múltiples preguntas en un prompt ──────────────────────────────────────
+  def split_multiplex_query(input)
+    return [input] if input.to_s.length < 10
+
+    separators = [/\s+y\s+/i, /\s+también\s+/i, /,\s*/]
+
+    parts = [input]
+    separators.each do |sep|
+      new_parts = []
+      parts.each do |part|
+        split_result = part.split(sep)
+        if split_result.length > 1
+          new_parts.concat(split_result.map(&:strip).reject(&:empty?))
+        else
+          new_parts << part
+        end
+      end
+      parts = new_parts
+    end
+
+    parts.reject { |q| q.to_s.strip.length < 3 }
+  end
+
+  # ── Maneja múltiples preguntas ───────────────────────────────────────────
+  def handle_multiplex(questions, history)
+    results = []
+    questions.each_with_index do |q, i|
+      TerminalUI.step_work("pregunta #{i + 1}/#{questions.length}: #{q[0..50]}")
+      begin
+        result = process_single_query(q, history + results)
+        results << { question: q, result: result }
+      rescue StandardError => e
+        results << { question: q, result: "Error: #{e.message}" }
+      end
+    end
+
+    synthesize_multiplex_results(results)
+  end
+
+  # ── Procesa una pregunta individual ───────────────────────────────────────
+  def process_single_query(user_input, history)
+    tool_info = classify_input(user_input)
+
+    return stream_response(MODELS[:final_response], build_messages(history, full_system_prompt)) unless tool_info
+
+    tool_name = tool_info['name']
+    tool_file = tool_info['file']
+
+    return 'Sin herramienta disponible' unless load_tool(tool_name, tool_file)
+
+    argument = extract_argument(user_input, tool_name)
+    run_tool_class(tool_name, argument)
+  end
+
+  # ── Sintetiza resultados múltiples ──────────────────────────────────────────
+  def synthesize_multiplex_results(results)
+    if results.all? do |r|
+      r[:result].is_a?(String) && !r[:result].start_with?('Error') && !r[:result].include?('Sin herramienta')
+    end
+      body = results.map { |r| "• #{r[:question][0..60]}: #{r[:result][0..150]}" }.join("\n\n")
+      return stream_response(MODELS[:fast_response],
+                             [{ role: 'system', content: 'Responde de forma concisa.' },
+                              { role: 'user', content: body }])
+    end
+
+    results.map { |r| "• #{r[:question][0..60]}: #{r[:result]}" }.join("\n\n")
+  end
+
   # ── Clasifica input: busca tool o intenta descubrir ─────────────────────────
   def classify_input(user_input)
-    TerminalUI.step_work("clasificando consulta")
+    TerminalUI.step_work('clasificando consulta')
 
     tool_info = @classifier.classify(user_input)
 
     if tool_info
-      TerminalUI.step_ok("herramienta encontrada", tool_info["name"])
+      TerminalUI.step_ok('herramienta encontrada', tool_info['name'])
       return tool_info
     end
 
     # Intentar auto-descubrimiento
-    TerminalUI.step_work("buscando en catálogo de APIs")
+    TerminalUI.step_work('buscando en catálogo de APIs')
     discovered = @discoverer.try_discover(user_input)
 
     if discovered
       @classifier.reload!
-      TerminalUI.step_discover("tool auto-instalada", discovered["name"])
+      TerminalUI.step_discover('tool auto-instalada', discovered['name'])
       return discovered
     end
 
-    TerminalUI.step_fail("sin herramienta disponible")
+    TerminalUI.step_fail('sin herramienta disponible')
     nil
   end
 
   # ── Planificador: ¿necesita otra tool? ──────────────────────────────────────
   def decide_next(user_input, results_chain)
-    summary = results_chain.map { |r|
+    summary = results_chain.map do |r|
       "#{r[:tool]}(\"#{r[:argument][0..80]}\") → #{r[:result].to_s[0..200]}"
-    }.join("\n")
+    end.join("\n")
 
     prompt = <<~MSG
       Pregunta del usuario: "#{user_input}"
@@ -250,45 +353,45 @@ class Orchestrator
     MSG
 
     raw = ask_model(MODELS[:orchestrator], [
-      { role: "system", content: PLAN_PROMPT },
-      { role: "user",   content: prompt }
-    ])
+                      { role: 'system', content: PLAN_PROMPT },
+                      { role: 'user',   content: prompt }
+                    ])
 
     raw.strip.lines.first.to_s.strip
-  rescue => e
-    "DONE"
+  rescue StandardError
+    'DONE'
   end
 
   # ── Extrae argumento (sin contexto previo) ──────────────────────────────────
   def extract_argument(user_input, tool_name)
     system_msg = format(SUB_PROMPT, tool_name)
     raw = ask_model(MODELS[:tool_execution], [
-      { role: "system", content: system_msg },
-      { role: "user",   content: user_input }
-    ])
+                      { role: 'system', content: system_msg },
+                      { role: 'user',   content: user_input }
+                    ])
 
-    arg = raw.gsub(/^(argumento|respuesta|resultado)[:\s]+/i, "").strip
+    arg = raw.gsub(/^(argumento|respuesta|resultado)[:\s]+/i, '').strip
     arg.empty? ? user_input : arg
   end
 
   # ── Extrae argumento CON contexto de pasos previos ──────────────────────────
   def extract_argument_with_context(user_input, tool_name, results_chain)
-    context = results_chain.map { |r|
+    context = results_chain.map do |r|
       "#{r[:tool]}: #{r[:result].to_s[0..500]}"
-    }.join("\n")
+    end.join("\n")
 
     system_msg = format(SUB_PROMPT_WITH_CONTEXT, tool_name, context)
     raw = ask_model(MODELS[:tool_execution], [
-      { role: "system", content: system_msg },
-      { role: "user",   content: user_input }
-    ])
+                      { role: 'system', content: system_msg },
+                      { role: 'user',   content: user_input }
+                    ])
 
-    arg = raw.gsub(/^(argumento|respuesta|resultado)[:\s]+/i, "").strip
+    arg = raw.gsub(/^(argumento|respuesta|resultado)[:\s]+/i, '').strip
     arg.empty? ? user_input : arg
   end
 
   # ── Sintetiza cadena de resultados con streaming ────────────────────────────
-  def synthesize_chain(user_input, results_chain, history)
+  def synthesize_chain(user_input, results_chain, _history)
     if results_chain.length == 1
       r = results_chain.first
       prompt = <<~MSG
@@ -297,9 +400,9 @@ class Orchestrator
         Responde natural y directo al usuario en español.
       MSG
     else
-      chain_text = results_chain.map.with_index { |r, i|
-        "Paso #{i+1}: #{r[:tool]} → #{r[:result].to_s[0..400]}"
-      }.join("\n")
+      chain_text = results_chain.map.with_index do |r, i|
+        "Paso #{i + 1}: #{r[:tool]} → #{r[:result].to_s[0..400]}"
+      end.join("\n")
 
       prompt = <<~MSG
         Pregunta: "#{user_input}"
@@ -311,9 +414,9 @@ class Orchestrator
 
     TerminalUI.response_start
     response = stream_response(MODELS[:final_response], [
-      { role: "system", content: LEAN_PROMPT },
-      { role: "user",   content: prompt }
-    ])
+                                 { role: 'system', content: LEAN_PROMPT },
+                                 { role: 'user',   content: prompt }
+                               ])
     TerminalUI.response_end
     response
   end
@@ -328,7 +431,7 @@ class Orchestrator
     require path
     @loaded_tools[tool_name] = true
     true
-  rescue LoadError => e
+  rescue LoadError
     false
   end
 
@@ -338,7 +441,7 @@ class Orchestrator
     tool_class.run(argument)
   rescue NameError
     "Error: la clase '#{tool_name}' no está definida."
-  rescue => e
+  rescue StandardError => e
     "Error al ejecutar '#{tool_name}': #{e.message}"
   end
 
@@ -355,17 +458,17 @@ class Orchestrator
     uri  = URI(OLLAMA_URL)
     body = { model: model, messages: messages, stream: false }.to_json
 
-    req = Net::HTTP::Post.new(uri, "Content-Type" => "application/json")
+    req = Net::HTTP::Post.new(uri, 'Content-Type' => 'application/json')
     req.body = body
 
     res = Net::HTTP.start(uri.host, uri.port, read_timeout: 120) { |h| h.request(req) }
     data = JSON.parse(res.body)
-    data.dig("message", "content")&.strip || "(sin respuesta)"
+    data.dig('message', 'content')&.strip || '(sin respuesta)'
   rescue Errno::ECONNREFUSED
-    "⚠️  Ollama no está corriendo. Inicia con: ollama serve"
+    '⚠️  Ollama no está corriendo. Inicia con: ollama serve'
   rescue Net::ReadTimeout
-    "⚠️  Timeout del modelo."
-  rescue => e
+    '⚠️  Timeout del modelo.'
+  rescue StandardError => e
     "⚠️  Error: #{e.message}"
   end
 
@@ -374,19 +477,20 @@ class Orchestrator
     uri  = URI(OLLAMA_URL)
     body = { model: model, messages: messages, stream: true }.to_json
 
-    req = Net::HTTP::Post.new(uri, "Content-Type" => "application/json")
+    req = Net::HTTP::Post.new(uri, 'Content-Type' => 'application/json')
     req.body = body
 
-    full_response = ""
+    full_response = ''
 
     Net::HTTP.start(uri.host, uri.port, read_timeout: 120) do |http|
       http.request(req) do |res|
         res.read_body do |chunk|
           chunk.each_line do |line|
             next if line.strip.empty?
+
             begin
               data = JSON.parse(line)
-              token = data.dig("message", "content")
+              token = data.dig('message', 'content')
               if token
                 TerminalUI.response_token(token)
                 full_response += token
@@ -401,16 +505,16 @@ class Orchestrator
 
     full_response.strip
   rescue Errno::ECONNREFUSED
-    TerminalUI.response_token("⚠️  Ollama no está corriendo.")
-    ""
+    TerminalUI.response_token('⚠️  Ollama no está corriendo.')
+    ''
   rescue Net::ReadTimeout
-    full_response.strip.empty? ? "⚠️  Timeout" : full_response.strip
-  rescue => e
+    full_response.strip.empty? ? '⚠️  Timeout' : full_response.strip
+  rescue StandardError => e
     TerminalUI.response_token("⚠️  #{e.message}")
     full_response.strip
   end
 
   def build_messages(history, sys_prompt)
-    [{ role: "system", content: sys_prompt }] + history
+    [{ role: 'system', content: sys_prompt }] + history
   end
 end

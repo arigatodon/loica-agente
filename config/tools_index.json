@@ -99,6 +99,28 @@
           "keywords": ["modelos ollama", "ollama list", "qué modelo usar", "seleccionar modelo", "gemma", "glm"]
         }
       ]
+    },
+    {
+      "name": "sismologia",
+      "tools": [
+        {
+          "name": "Seismograph",
+          "file": "seismograph.rb",
+          "description": "Obtiene los últimos sismos en Chile desde la API de Gael",
+          "keywords": ["sismo", "sismos", "terremoto", "temblor", "chile", "gael", "últimos sismos", "sismología"]
+        }
+      ]
+    },
+    {
+      "name": "memoria",
+      "tools": [
+        {
+          "name": "MemorySearch",
+          "file": "memory_search.rb",
+          "description": "Busca en la memoria persistente (recuerdos.md, problemas.md, soul.md)",
+          "keywords": ["memoria", "recuerdos", "qué tienes en memoria", "recuerda", "historial", "busca en memoria", "qué sabes de mi", "problemas"]
+        }
+      ]
     }
   ]
 }

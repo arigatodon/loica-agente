@@ -39,6 +39,10 @@ loop do
     show_problems(orchestrator)
     next
 
+  when "/logs", "/log"
+    show_logs(orchestrator)
+    next
+
   when "/soul", "/alma"
     show_soul
     next
@@ -170,6 +174,15 @@ BEGIN {
     else
       puts "  \e[38;5;245m  (archivo soul.md no encontrado)\e[0m"
     end
+    puts ""
+  end
+
+  def show_logs(orchestrator)
+    logger = orchestrator.logger
+    puts ""
+    puts "  \e[38;5;51m\e[1m  Logs recientes\e[0m"
+    puts "  \e[38;5;240m  ─────────────────────────────────────\e[0m"
+    puts logger.show_recent(5)
     puts ""
   end
 }
