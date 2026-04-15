@@ -53,10 +53,17 @@ loop do
     next
   end
 
-  # ── Chat normal ───────────────────────────────────────────────────────────
-  history << { role: "user", content: input }
-  response = orchestrator.chat(input, history)
-  history << { role: "assistant", content: response.to_s }
+  # ── Comandos con argumentos ─────────────────────────────────────────────────
+  if input.downcase == "/model" || input.downcase == "/modelo"
+    show_models(orchestrator)
+  elsif input.downcase.start_with?("/model ") || input.downcase.start_with?("/modelo ")
+    select_model(orchestrator, input)
+  else
+    # ── Chat normal ───────────────────────────────────────────────────────────
+    history << { role: "user", content: input }
+    response = orchestrator.chat(input, history)
+    history << { role: "assistant", content: response.to_s }
+  end
 end
 
 # Guardar resumen al cerrar
@@ -94,6 +101,7 @@ BEGIN {
       "/memory"    => "Muestra recuerdos recientes",
       "/problems"  => "Muestra problemas registrados",
       "/soul"      => "Muestra la personalidad del agente",
+      "/model"     => "Ver y cambiar modelo de Ollama",
       "/clear"     => "Limpia la pantalla",
       "/exit"      => "Salir del agente"
     }
@@ -174,6 +182,53 @@ BEGIN {
     else
       puts "  \e[38;5;245m  (archivo soul.md no encontrado)\e[0m"
     end
+    puts ""
+  end
+
+  def show_models(orchestrator)
+    puts ""
+    puts "  \e[38;5;51m\e[1m  Modelos de Ollama\e[0m"
+    puts "  \e[38;5;240m  ─────────────────────────────────────\e[0m"
+
+    models = orchestrator.list_ollama_models
+    if models.empty?
+      puts "  \e[38;5;245m  No se pudo obtener lista de modelos.\e[0m"
+      puts "  \e[38;5;245m  Asegúrate de que Ollama esté corriendo.\e[0m"
+    else
+      current = orchestrator.current_main_model
+      puts "  \e[38;5;240m  Modelo actual: \e[38;5;46m#{current}\e[0m"
+      puts ""
+      models.each_with_index do |m, i|
+        name = m['name'] || m['model'] || 'desconocido'
+        selected = name == current ? " \e[38;5;46m★\e[0m" : ""
+        puts "  \e[38;5;51m#{i + 1}.\e[0m \e[38;5;245m#{name}#{selected}\e[0m"
+      end
+      puts ""
+      puts "  \e[38;5;240m  Escribe /model <número> para cambiar\e[0m"
+    end
+    puts ""
+  end
+
+  def select_model(orchestrator, input)
+    parts = input.split
+    idx = parts[1].to_i - 1
+    if idx < 0
+      puts ""
+      puts "  \e[38;5;196m  Uso: /model <número>\e[0m"
+      puts ""
+      return
+    end
+
+    models = orchestrator.list_ollama_models
+    if idx >= models.length
+      puts ""
+      puts "  \e[38;5;196m  Número fuera de rango (#{models.length} modelos)\e[0m"
+      puts ""
+      return
+    end
+
+    model_name = models[idx]['name'] || models[idx]['model']
+    orchestrator.set_model(model_name)
     puts ""
   end
 

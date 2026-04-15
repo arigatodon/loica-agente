@@ -1,0 +1,4 @@
+{
+  "main_model": "gemma3:1b",
+  "small_model": "gemma3:1b"
+}

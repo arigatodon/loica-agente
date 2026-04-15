@@ -13,8 +13,8 @@ require_relative 'agent_logger'
 class Orchestrator
   OLLAMA_URL = 'http://localhost:11434/api/chat'
 
-  # Estrategia de modelos por propósito
-  MODELS = {
+  # Estrategia de modelos por propósito (valores por defecto)
+  DEFAULT_MODELS = {
     orchestrator: 'gemma3:4b', # Planificación, razonamiento complejo
     tool_execution: 'gemma3:4b',    # Ejecutar tools, extraer argumentos
     final_response: 'gemma3:4b',    # Respuesta final al usuario
@@ -24,6 +24,8 @@ class Orchestrator
 
   MAIN_MODEL  = 'gemma3:4b'
   SMALL_MODEL = 'gemma3:4b'
+
+  CONFIG_FILE = File.join(__dir__, '..', 'config', 'config.json')
 
   TOOLS_DIR      = File.join(__dir__, '..', 'tools')
   MAX_ITERATIONS = 5
@@ -76,9 +78,21 @@ class Orchestrator
     @soul         = @memory.load_soul
     @logger       = AgentLogger.new
     @session_id   = Time.now.to_i
+    @models_config = load_models_config
   end
 
   attr_reader :memory, :logger
+
+  def model_for(purpose)
+    # Si hay modelo principal configurado, lo usa para todo excepto vision
+    if purpose == :vision
+      DEFAULT_MODELS[:vision]
+    elsif @models_config['main_model']
+      @models_config['main_model']
+    else
+      DEFAULT_MODELS[purpose]
+    end
+  end
 
   def full_system_prompt
     base = 'Eres Loica, un asistente conciso. Responde SOLO en español.'
@@ -109,7 +123,7 @@ class Orchestrator
       step_start = Time.now
       TerminalUI.step_work('sin herramienta, respondiendo directo')
       response = ask_with_spinner('generando respuesta',
-                                  MODELS[:final_response], build_messages(history, full_system_prompt))
+                                  model_for(:final_response), build_messages(history, full_system_prompt))
       step_ms = ((Time.now - step_start) * 1000).round
       TerminalUI.end_processing
       TerminalUI.response_start
@@ -244,6 +258,20 @@ class Orchestrator
     TerminalUI.system_msg('recuerdos guardados ✓')
   end
 
+  # ── Lista modelos instalados en Ollama ───────────────────────────────────────
+  def list_ollama_models
+    uri = URI('http://localhost:11434/api/tags')
+    res = Net::HTTP.get(uri)
+    data = JSON.parse(res)
+    data.dig('models') || []
+  rescue Errno::ECONNREFUSED
+    TerminalUI.system_msg('⚠️  Ollama no está corriendo.')
+    []
+  rescue StandardError => e
+    TerminalUI.system_msg("⚠️  Error al listar modelos: #{e.message}")
+    []
+  end
+
   private
 
   # ── Detecta múltiples preguntas en un prompt ──────────────────────────────────────
@@ -289,7 +317,7 @@ class Orchestrator
   def process_single_query(user_input, history)
     tool_info = classify_input(user_input)
 
-    return stream_response(MODELS[:final_response], build_messages(history, full_system_prompt)) unless tool_info
+    return stream_response(model_for(:final_response), build_messages(history, full_system_prompt)) unless tool_info
 
     tool_name = tool_info['name']
     tool_file = tool_info['file']
@@ -306,7 +334,7 @@ class Orchestrator
       r[:result].is_a?(String) && !r[:result].start_with?('Error') && !r[:result].include?('Sin herramienta')
     end
       body = results.map { |r| "• #{r[:question][0..60]}: #{r[:result][0..150]}" }.join("\n\n")
-      return stream_response(MODELS[:fast_response],
+      return stream_response(model_for(:fast_response),
                              [{ role: 'system', content: 'Responde de forma concisa.' },
                               { role: 'user', content: body }])
     end
@@ -352,7 +380,7 @@ class Orchestrator
       ¿El resultado es suficiente o necesitas otra herramienta?
     MSG
 
-    raw = ask_model(MODELS[:orchestrator], [
+    raw = ask_model(model_for(:orchestrator), [
                       { role: 'system', content: PLAN_PROMPT },
                       { role: 'user',   content: prompt }
                     ])
@@ -365,7 +393,7 @@ class Orchestrator
   # ── Extrae argumento (sin contexto previo) ──────────────────────────────────
   def extract_argument(user_input, tool_name)
     system_msg = format(SUB_PROMPT, tool_name)
-    raw = ask_model(MODELS[:tool_execution], [
+    raw = ask_model(model_for(:tool_execution), [
                       { role: 'system', content: system_msg },
                       { role: 'user',   content: user_input }
                     ])
@@ -381,7 +409,7 @@ class Orchestrator
     end.join("\n")
 
     system_msg = format(SUB_PROMPT_WITH_CONTEXT, tool_name, context)
-    raw = ask_model(MODELS[:tool_execution], [
+    raw = ask_model(model_for(:tool_execution), [
                       { role: 'system', content: system_msg },
                       { role: 'user',   content: user_input }
                     ])
@@ -413,7 +441,7 @@ class Orchestrator
     end
 
     TerminalUI.response_start
-    response = stream_response(MODELS[:final_response], [
+    response = stream_response(model_for(:final_response), [
                                  { role: 'system', content: LEAN_PROMPT },
                                  { role: 'user',   content: prompt }
                                ])
@@ -516,5 +544,43 @@ class Orchestrator
 
   def build_messages(history, sys_prompt)
     [{ role: 'system', content: sys_prompt }] + history
+  end
+
+  public
+
+  # ── Configuración de modelos ──────────────────────────────────────────────────
+  def models_config
+    @models_config ||= load_models_config
+  end
+
+  def current_main_model
+    models_config['main_model'] || DEFAULT_MODELS[:final_response]
+  end
+
+  def current_small_model
+    models_config['small_model'] || DEFAULT_MODELS[:fast_response]
+  end
+
+  def set_model(model_name)
+    config = load_models_config
+    config['main_model'] = model_name
+    config['small_model'] = model_name
+    save_config(config)
+    @models_config = config
+    TerminalUI.system_msg("Modelo configurado: #{model_name}")
+  end
+
+  private
+
+  def load_models_config
+    return {} unless File.exist?(CONFIG_FILE)
+
+    JSON.parse(File.read(CONFIG_FILE))
+  rescue StandardError
+    {}
+  end
+
+  def save_config(config)
+    File.write(CONFIG_FILE, JSON.pretty_generate(config))
   end
 end
